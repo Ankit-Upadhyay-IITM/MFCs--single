@@ -1,0 +1,127 @@
+#
+# This script demonstrates how to communicate with and control an Alicat MFC
+# using Python and the pyserial library.
+#
+# To run this code, you must first install the pyserial library:
+#   pip install pyserial
+#
+
+import serial
+import time
+import sys
+
+# --- Configuration ---
+# Update these values to match your setup.
+# You found your COM port in Device Manager.
+COM_PORT = 'COM9'
+BAUD_RATE = 19200
+# The default Unit ID for Alicat MFCs is 'A'. Change if you have a different ID.
+UNIT_ID = 'A'
+
+# --- Main MFC Control Class ---
+class AlicatController:
+    def __init__(self, port, baudrate, unit_id):
+        self.port = port
+        self.baudrate = baudrate
+        self.unit_id = unit_id
+        self.ser = None
+
+    def connect(self):
+        """Attempts to open the serial connection."""
+        try:
+            self.ser = serial.Serial(self.port, self.baudrate, timeout=1)
+            print(f"Successfully connected to MFC on {self.port} at {self.baudrate} baud.")
+            time.sleep(2)  # Wait for connection to stabilize
+            return True
+        except serial.SerialException as e:
+            print(f"Error: Could not open serial port {self.port}.")
+            print(f"Please check that the port is correct and not in use by another program (e.g., FlowVision).")
+            print(e)
+            return False
+
+    def disconnect(self):
+        """Closes the serial connection."""
+        if self.ser and self.ser.is_open:
+            self.ser.close()
+            print("Disconnected from MFC.")
+
+    def send_command(self, command):
+        """Sends an ASCII command to the MFC and returns the response."""
+        if not self.ser or not self.ser.is_open:
+            print("Error: Serial port is not open.")
+            return None
+        
+        # All Alicat commands must be preceded by the Unit ID and
+        # followed by a carriage return.
+        full_command = f"{self.unit_id}{command}\r"
+        
+        try:
+            # Encode the command string to bytes before sending
+            self.ser.write(full_command.encode('ascii'))
+            
+            # Read the response from the device
+            # The device will respond with a single line ending in a carriage return.
+            response = self.ser.readline().decode('ascii').strip()
+            return response
+        except serial.SerialException as e:
+            print(f"Error sending command: {e}")
+            return None
+
+    def get_flow_rate(self):
+        """Sends a polling command to get the current data frame."""
+        # The command to poll the data frame is just the unit ID itself.
+        response = self.send_command("")
+        if response:
+            # The response is a space-delimited string of values.
+            # Example: "A,+005.00,005.00,SLPM,N2, 23.5, 0.985, 29.92"
+            try:
+                data_points = response.split(',')
+                flow_rate = float(data_points[1])
+                units = data_points[3]
+                print(f"Current Flow Rate: {flow_rate} {units}")
+                return flow_rate
+            except (ValueError, IndexError) as e:
+                print(f"Could not parse response: {response}")
+                print(e)
+                return None
+        return None
+
+    def set_flow_setpoint(self, setpoint_value):
+        """Sets the new flow setpoint for the MFC."""
+        # The command for setting a setpoint is '<UNIT_ID><SETPOINT_VALUE>'
+        command = f"S{setpoint_value}"
+        response = self.send_command(command)
+        if response and "SetPnt" in response:
+            print(f"Setpoint successfully changed to {setpoint_value}.")
+            return True
+        else:
+            print(f"Failed to set setpoint. Response: {response}")
+            return False
+
+# --- Example Usage ---
+if __name__ == "__main__":
+    mfc = AlicatController(COM_PORT, BAUD_RATE, UNIT_ID)
+    
+    if mfc.connect():
+        try:
+            # Example 1: Read the current flow rate
+            current_flow = mfc.get_flow_rate()
+            
+            # Example 2: Set a new flow setpoint
+            # Let's try to set the flow to 10.0
+            new_setpoint = 10.0
+            print(f"\nAttempting to set new setpoint to {new_setpoint}...")
+            mfc.set_flow_setpoint(new_setpoint)
+            
+            # Read the flow rate again to see the change
+            time.sleep(1) # Give the MFC a moment to react
+            mfc.get_flow_rate()
+
+        except KeyboardInterrupt:
+            print("\nScript terminated by user.")
+        finally:
+            mfc.disconnect()
+    else:
+        print("MFC connection failed. Exiting script.")
+        sys.exit(1)
+
